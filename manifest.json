@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "gennaro.updater",
+  "name": "System Updater",
+  "version": "1.0.0",
+  "author": "Gennaro Riccio",
+  "license": "MIT",
+  "description": "Review and run pending Omarchy, system, and AUR updates from the bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Updater.qml"
+  },
+  "barWidget": {
+    "displayName": "System Updater",
+    "description": "Shows pending Omarchy, repo, and AUR updates and runs the full update flow.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 900
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 60,
+        "max": 86400,
+        "step": 60,
+        "defaultValue": 900
+      }
+    ]
+  }
+}

@@ -1,0 +1,691 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Ui
+
+Panel {
+  id: root
+
+  moduleName: "gennaro.updater"
+  ipcTarget: "gennaro.updater"
+  manageIpc: false
+
+  // ------------------------------------------------------------------
+  // data
+  // ------------------------------------------------------------------
+  property var omarchyUpdates: []
+  property var repoUpdates: []
+  property var aurUpdates: []
+  property bool scanning: false
+  property string lastScan: ""
+
+  readonly property int totalPending: omarchyUpdates.length + repoUpdates.length + aurUpdates.length
+  readonly property bool hasUpdates: totalPending > 0
+  readonly property bool showOmarchy: omarchyUpdates.length > 0
+  readonly property bool showRepo: repoUpdates.length > 0
+  readonly property bool showAur: aurUpdates.length > 0
+
+  readonly property color foreground: bar ? bar.barForeground : Color.foreground
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color dim: Qt.darker(foreground, 1.6)
+  readonly property color urgentSoft: Util.alpha(urgent, 0.14)
+
+  readonly property string scriptPath: decodeURIComponent(Qt.resolvedUrl("collect-updates.sh").toString().replace("file://", ""))
+
+  // ------------------------------------------------------------------
+  // cursor model
+  // ------------------------------------------------------------------
+  property string focusSection: "header"
+  property int headerIndex: 0
+  property int omarchyIndex: 0
+  property int repoIndex: 0
+  property int aurIndex: 0
+  property int footerIndex: 0
+  property bool cursorActive: false
+
+  readonly property var sectionOrder: ["header", "omarchy", "repo", "aur", "footer"]
+
+  function sectionVisible(section) {
+    if (section === "header" || section === "footer") return true
+    if (section === "omarchy") return showOmarchy
+    if (section === "repo") return showRepo
+    if (section === "aur") return showAur
+    return false
+  }
+
+  function sectionCount(section) {
+    if (section === "header") return 1
+    if (section === "omarchy") return omarchyUpdates.length
+    if (section === "repo") return repoUpdates.length
+    if (section === "aur") return aurUpdates.length
+    if (section === "footer") return 2
+    return 0
+  }
+
+  function indexFor(section) {
+    if (section === "header") return headerIndex
+    if (section === "omarchy") return omarchyIndex
+    if (section === "repo") return repoIndex
+    if (section === "aur") return aurIndex
+    return footerIndex
+  }
+
+  function setIndexFor(section, i) {
+    if (section === "header") headerIndex = i
+    else if (section === "omarchy") omarchyIndex = i
+    else if (section === "repo") repoIndex = i
+    else if (section === "aur") aurIndex = i
+    else footerIndex = i
+  }
+
+  function nextVisibleSection(from, dir) {
+    var i = sectionOrder.indexOf(from)
+    for (var step = 1; step <= sectionOrder.length; step++) {
+      var j = (i + dir * step + sectionOrder.length) % sectionOrder.length
+      if (sectionVisible(sectionOrder[j])) return sectionOrder[j]
+    }
+    return from
+  }
+
+  function ensureCursor() {
+    if (sectionOrder.indexOf(focusSection) === -1) focusSection = "header"
+    if (!sectionVisible(focusSection)) focusSection = nextVisibleSection(focusSection, 1)
+    omarchyIndex = Math.max(0, Math.min(omarchyIndex, Math.max(0, omarchyUpdates.length - 1)))
+    repoIndex = Math.max(0, Math.min(repoIndex, Math.max(0, repoUpdates.length - 1)))
+    aurIndex = Math.max(0, Math.min(aurIndex, Math.max(0, aurUpdates.length - 1)))
+    headerIndex = 0
+    footerIndex = Math.max(0, Math.min(footerIndex, 1))
+  }
+
+  function moveCursor(dx, dy) {
+    if (!cursorActive) {
+      cursorActive = true
+      ensureCursor()
+      return
+    }
+    var count = sectionCount(focusSection)
+    var idx = indexFor(focusSection)
+    if (dy !== 0) {
+      var next = idx + dy
+      if (next >= 0 && next < count) {
+        setIndexFor(focusSection, next)
+      } else if (dy > 0) {
+        var s = nextVisibleSection(focusSection, 1)
+        if (s !== focusSection) {
+          focusSection = s
+          setIndexFor(s, 0)
+        }
+      } else {
+        var s2 = nextVisibleSection(focusSection, -1)
+        if (s2 !== focusSection) {
+          focusSection = s2
+          setIndexFor(s2, sectionCount(s2) - 1)
+        }
+      }
+    } else if (dx !== 0 && focusSection === "footer") {
+      footerIndex = (footerIndex + dx + 2) % 2
+    }
+    scrollCursorIntoView()
+  }
+
+  function activateCursor() {
+    if (focusSection === "footer") {
+      if (footerIndex === 0) runUpdate()
+      else refresh()
+    }
+  }
+
+  function scrollItemIntoView(item) {
+    if (!item) return
+    var top = item.mapToItem(flick.contentItem, 0, 0).y
+    var bottom = top + item.height
+    var visibleTop = flick.contentY + Style.space(4)
+    var visibleBottom = flick.contentY + flick.height - Style.space(4)
+    if (top < visibleTop) {
+      flick.contentY = Math.max(0, top - Style.space(4))
+    } else if (bottom > visibleBottom) {
+      flick.contentY = Math.max(0, bottom - flick.height + Style.space(4))
+    }
+  }
+
+  function scrollCursorIntoView() {
+    var column = null
+    var idx = -1
+    if (focusSection === "omarchy") {
+      column = omarchyRows
+      idx = omarchyIndex
+    } else if (focusSection === "repo") {
+      column = repoRows
+      idx = repoIndex
+    } else if (focusSection === "aur") {
+      column = aurRows
+      idx = aurIndex
+    }
+    if (column && idx >= 0 && idx < column.children.length) {
+      scrollItemIntoView(column.children[idx])
+    }
+  }
+
+  function setFooterCursor(i) {
+    cursorActive = true
+    focusSection = "footer"
+    footerIndex = i
+  }
+
+  // ------------------------------------------------------------------
+  // actions
+  // ------------------------------------------------------------------
+  function refresh() {
+    if (scanning) return
+    scanning = true
+    scanProc.running = true
+  }
+
+  function applyScan(raw) {
+    var data = {}
+    try {
+      data = JSON.parse(raw || "{}")
+    } catch (e) {
+      console.warn("updater: invalid scan output:", e)
+    }
+    omarchyUpdates = data.omarchy || []
+    repoUpdates = data.repo || []
+    aurUpdates = data.aur || []
+    lastScan = Qt.formatDateTime(new Date(), "HH:mm")
+    ensureCursor()
+  }
+
+  function runUpdate() {
+    if (bar) bar.run("omarchy-launch-floating-terminal-with-presentation omarchy-update")
+    close()
+  }
+
+  // ------------------------------------------------------------------
+  // process
+  // ------------------------------------------------------------------
+  Process {
+    id: scanProc
+    command: ["bash", root.scriptPath]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.applyScan(text)
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+    }
+    onExited: root.scanning = false
+  }
+
+  Timer {
+    interval: Math.max(60, root.setting("refreshIntervalSec", 900)) * 1000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  onOpenedChanged: {
+    if (opened) {
+      cursorActive = false
+      focusSection = "header"
+      headerIndex = 0
+      omarchyIndex = 0
+      repoIndex = 0
+      aurIndex = 0
+      footerIndex = 0
+      flick.contentY = 0
+      refresh()
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // ipc
+  // ------------------------------------------------------------------
+  IpcHandler {
+    id: ipc
+    target: "gennaro.updater"
+
+    function open() { root.open() }
+    function close() { root.close() }
+    function show() { root.open() }
+    function hide() { root.close() }
+    function toggle() { root.toggle() }
+    function refresh() { root.refresh() }
+    function update() { root.runUpdate() }
+    function query(): string {
+      return JSON.stringify({
+        pending: root.totalPending,
+        scanning: root.scanning,
+        omarchy: root.omarchyUpdates,
+        repo: root.repoUpdates,
+        aur: root.aurUpdates,
+        lastScan: root.lastScan
+      })
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // bar button
+  // ------------------------------------------------------------------
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    iconComponent: Component {
+      Item {
+        readonly property real size: Math.min(width, height)
+        Text {
+          anchors.centerIn: parent
+          text: "\uf021"
+          font.family: root.fontFamily
+          font.pixelSize: Math.min(Style.font.icon, size * 0.7)
+          color: root.hasUpdates ? root.foreground : root.dim
+        }
+        BorderSurface {
+          visible: root.hasUpdates
+          width: Math.max(Style.space(10), size * 0.52)
+          height: width
+          radius: width / 2
+          color: root.urgent
+          borderSpec: Border.flat(Color.popups.background, 1)
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          Text {
+            anchors.centerIn: parent
+            text: root.totalPending > 99 ? "99+" : String(root.totalPending)
+            color: Color.background
+            font.family: root.fontFamily
+            font.pixelSize: Math.max(6, parent.height * 0.6)
+            font.bold: true
+          }
+        }
+      }
+    }
+    tooltipText: {
+      if (root.scanning) return "Updater — checking…"
+      if (root.hasUpdates) return "Updater — " + root.totalPending + " update" + (root.totalPending === 1 ? "" : "s") + " pending"
+      return "Updater — up to date"
+    }
+    onPressed: function(b) {
+      if (b === Qt.RightButton || b === Qt.MiddleButton) root.refresh()
+      else root.toggle()
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // popup
+  // ------------------------------------------------------------------
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    open: root.opened
+    focusTarget: keyCatcher
+    contentWidth: panel.fittedContentWidth(Style.space(400))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(600))
+
+    PanelKeyCatcher {
+      id: keyCatcher
+      anchors.fill: parent
+      onMoveRequested: function(dx, dy) {
+        root.moveCursor(dx, dy)
+      }
+      onActivateRequested: if (root.cursorActive) root.activateCursor()
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) {
+        root.switchPanel(direction)
+      }
+      onTextKey: function(t) {
+        if (t === "r" || t === "R") root.refresh()
+        else if (t === "u" || t === "U") root.runUpdate()
+      }
+
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar {
+          policy: ScrollBar.AsNeeded
+        }
+
+        Column {
+          id: column
+          width: flick.width
+          spacing: Style.space(12)
+
+          // ---------------- hero ----------------
+          PanelHero {
+            id: hero
+            title: "Updates"
+            meta: root.scanning ? "Checking…" : (root.hasUpdates ? root.totalPending + " pending" : "Up to date")
+            detail: root.hasUpdates
+                    ? root.showRepo + root.showAur + root.showOmarchy === 0
+                      ? ""
+                      : [
+                          root.showOmarchy ? root.omarchyUpdates.length + " omarchy" : "",
+                          root.showRepo ? root.repoUpdates.length + " system" : "",
+                          root.showAur ? root.aurUpdates.length + " aur" : ""
+                        ].filter(function(s) { return s !== "" }).join(" · ")
+                    : (root.lastScan ? "Last checked " + root.lastScan : "First check on open")
+            iconComponent: Component {
+              Item {
+                width: Style.space(48)
+                height: Style.space(48)
+                BorderSurface {
+                  anchors.fill: parent
+                  color: root.hasUpdates ? root.urgentSoft : "transparent"
+                  borderSpec: Border.flat(root.hasUpdates ? root.urgent : Util.alpha(root.foreground, 0.35), 1)
+                  radius: Style.cornerRadius
+                  Text {
+                    anchors.centerIn: parent
+                    text: "\uf021"
+                    color: root.hasUpdates ? root.urgent : root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.display
+                  }
+                }
+              }
+            }
+            trailingControl: PanelActionButton {
+              id: heroRefresh
+              iconText: root.scanning ? "\uf110" : "\uf2f1"
+              foreground: root.foreground
+              hasCursor: root.cursorActive && root.focusSection === "header" && root.headerIndex === 0
+              onHovered: function(on) {
+                if (on) {
+                  root.cursorActive = true
+                  root.focusSection = "header"
+                  root.headerIndex = 0
+                }
+              }
+              onClicked: root.refresh()
+            }
+          }
+
+          // ---------------- omarchy ----------------
+          Column {
+            width: parent.width
+            visible: root.showOmarchy
+            PanelSeparator {
+              foreground: root.foreground
+            }
+            Row {
+              width: parent.width
+              PanelSectionHeader {
+                text: "Omarchy"
+              }
+              Item {
+                width: 1
+                height: 1
+              }
+              CountPill {
+                anchors.verticalCenter: parent.verticalCenter
+                count: root.omarchyUpdates.length
+                foreground: root.foreground
+              }
+            }
+            Column {
+              id: omarchyRows
+              width: parent.width
+              Repeater {
+                model: root.omarchyUpdates
+                delegate: PkgRow {
+                  required property var modelData
+                  required property int index
+                  pkg: modelData
+                  rowIndex: index
+                  sectionName: "omarchy"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                }
+              }
+            }
+          }
+
+          // ---------------- repo ----------------
+          Column {
+            width: parent.width
+            visible: root.showRepo
+            PanelSeparator {
+              foreground: root.foreground
+            }
+            Row {
+              width: parent.width
+              PanelSectionHeader {
+                text: "System"
+              }
+              Item {
+                width: 1
+                height: 1
+              }
+              CountPill {
+                anchors.verticalCenter: parent.verticalCenter
+                count: root.repoUpdates.length
+                foreground: root.foreground
+              }
+            }
+            Column {
+              id: repoRows
+              width: parent.width
+              Repeater {
+                model: root.repoUpdates
+                delegate: PkgRow {
+                  required property var modelData
+                  required property int index
+                  pkg: modelData
+                  rowIndex: index
+                  sectionName: "repo"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                }
+              }
+            }
+          }
+
+          // ---------------- aur ----------------
+          Column {
+            id: aurSection
+            width: parent.width
+            visible: root.showAur
+            PanelSeparator {
+              foreground: root.foreground
+            }
+            Row {
+              width: parent.width
+              PanelSectionHeader {
+                text: "AUR"
+              }
+              Item {
+                width: 1
+                height: 1
+              }
+              CountPill {
+                anchors.verticalCenter: parent.verticalCenter
+                count: root.aurUpdates.length
+                foreground: root.foreground
+              }
+            }
+            Column {
+              id: aurRows
+              width: parent.width
+              Repeater {
+                model: root.aurUpdates
+                delegate: PkgRow {
+                  required property var modelData
+                  required property int index
+                  pkg: modelData
+                  rowIndex: index
+                  sectionName: "aur"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                }
+              }
+            }
+          }
+
+          // ---------------- footer ----------------
+          Item {
+            id: footer
+            width: parent.width
+            implicitHeight: footerRow.implicitHeight
+            RowLayout {
+              id: footerRow
+              anchors.left: parent.left
+              anchors.right: parent.right
+              spacing: Style.space(8)
+
+              Button {
+                id: updateButton
+                Layout.fillWidth: true
+                iconText: "\uf021"
+                text: "Update now"
+                fontFamily: root.fontFamily
+                foreground: root.foreground
+                background: root.hasUpdates ? root.urgentSoft : "transparent"
+                bordered: true
+                hasCursor: root.cursorActive && root.focusSection === "footer" && root.footerIndex === 0
+                onHovered: function(on) {
+                  if (on) root.setFooterCursor(0)
+                }
+                onClicked: root.runUpdate()
+              }
+
+              Button {
+                id: refreshButton
+                Layout.preferredWidth: Style.space(40)
+                iconText: "\uf2f1"
+                iconSpinning: root.scanning
+                fontFamily: root.fontFamily
+                foreground: root.foreground
+                hasCursor: root.cursorActive && root.focusSection === "footer" && root.footerIndex === 1
+                onHovered: function(on) {
+                  if (on) root.setFooterCursor(1)
+                }
+                onClicked: root.refresh()
+              }
+            }
+          }
+
+          Item {
+            width: 1
+            height: Style.space(2)
+          }
+        }
+      }
+    }
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  // ------------------------------------------------------------------
+  // sub-components
+  // ------------------------------------------------------------------
+  component PkgRow: CursorSurface {
+    id: row
+    required property var pkg
+    required property int rowIndex
+    required property string sectionName
+    required property color foreground
+    required property string fontFamily
+    width: parent.width
+
+    readonly property string pkgName: typeof row.pkg === "string" ? row.pkg : (row.pkg && row.pkg.name ? row.pkg.name : "")
+    readonly property string pkgOld: row.pkg && typeof row.pkg === "object" ? String(row.pkg.old || "") : ""
+    readonly property string pkgNew: row.pkg && typeof row.pkg === "object" ? String(row.pkg.new || "") : ""
+    readonly property bool rowSelected: root.cursorActive && root.focusSection === sectionName && root.indexFor(sectionName) === rowIndex
+
+    hasCursor: rowSelected
+    current: false
+    foreground: row.foreground
+
+    implicitHeight: content.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      id: rowMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.focusSection = sectionName
+        root.setIndexFor(sectionName, rowIndex)
+        root.scrollCursorIntoView()
+      }
+    }
+
+    Row {
+      id: content
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(12)
+      anchors.rightMargin: Style.space(12)
+      spacing: Style.space(8)
+
+      Text {
+        id: nameText
+        text: row.pkgName
+        color: row.foreground
+        font.family: row.fontFamily
+        font.pixelSize: Style.font.body
+        elide: Text.ElideRight
+        width: Math.max(0, parent.width - versions.implicitWidth - parent.spacing)
+      }
+
+      Row {
+        id: versions
+        spacing: Style.space(4)
+        Text {
+          text: row.pkgOld
+          color: root.dim
+          font.family: row.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+        Text {
+          visible: row.pkgNew !== ""
+          text: "\uf061"
+          color: root.dim
+          font.family: row.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+        Text {
+          visible: row.pkgNew !== ""
+          text: row.pkgNew
+          color: row.foreground
+          font.family: row.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+        }
+      }
+    }
+  }
+
+  component CountPill: BorderSurface {
+    required property int count
+    property color foreground: root.foreground
+    implicitWidth: text.implicitWidth + Style.space(10)
+    implicitHeight: text.implicitHeight + Style.space(3)
+    color: "transparent"
+    borderSpec: Border.controlSpec("normal", foreground, Color.accent)
+    radius: Math.min(Style.cornerRadius, implicitHeight / 2)
+    Text {
+      id: text
+      anchors.centerIn: parent
+      text: String(parent.count)
+      color: parent.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+    }
+  }
+}
