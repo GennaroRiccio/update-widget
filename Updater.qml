@@ -307,7 +307,7 @@ Panel {
     }
     tooltipText: {
       if (root.scanning) return "Updater — checking…"
-      if (root.hasUpdates) return "Updater — " + root.totalPending + " update" + (root.totalPending === 1 ? "" : "s") + " pending"
+      if (root.hasUpdates) return "🔄 " + root.totalPending + " update" + (root.totalPending === 1 ? "" : "s") + " pending — click 'Update now'"
       return "Updater — up to date"
     }
     onPressed: function(b) {
