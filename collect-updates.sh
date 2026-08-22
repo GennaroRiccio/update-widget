@@ -19,7 +19,9 @@ if command -v yay >/dev/null 2>&1 && pacman -Qem >/dev/null 2>&1; then
   aur="$(timeout 60 yay -Qua --color never 2>/dev/null || true)"
 fi
 
-OMARCHY="$omarchy" REPO="$repo" AUR="$aur" python3 - <<'PY'
+apps="$(pacman -Q --color never 2>/dev/null || true)"
+
+OMARCHY="$omarchy" REPO="$repo" AUR="$aur" APPS="$apps" python3 - <<'PY'
 import json
 import os
 
@@ -44,9 +46,18 @@ def parse_ver(text, drop_phrases=()):
             out.append({"name": line, "old": "", "new": ""})
     return out
 
+def parse_apps(text):
+    out = []
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            out.append({"name": parts[0], "version": parts[1]})
+    return out
+
 print(json.dumps({
     "omarchy": parse_ver(os.environ.get("OMARCHY"), ("is up to date",)),
     "repo": parse_ver(os.environ.get("REPO")),
     "aur": parse_ver(os.environ.get("AUR")),
+    "apps": parse_apps(os.environ.get("APPS")),
 }))
 PY

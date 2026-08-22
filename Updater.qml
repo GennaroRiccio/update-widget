@@ -19,8 +19,21 @@ Panel {
   property var omarchyUpdates: []
   property var repoUpdates: []
   property var aurUpdates: []
+  property var allApps: []
   property bool scanning: false
   property string lastScan: ""
+
+  // search state
+  property string searchQuery: ""
+  property int resultIndex: 0
+  readonly property int searchMaxRows: 50
+  readonly property var searchMatches: {
+    var q = searchQuery.trim().toLowerCase()
+    if (q === "") return []
+    return allApps.filter(function(a) { return String(a.name).toLowerCase().indexOf(q) !== -1 })
+  }
+  readonly property var searchResults: searchMatches.slice(0, searchMaxRows)
+  readonly property bool showResults: searchQuery.trim() !== "" && searchResults.length > 0
 
   readonly property int totalPending: omarchyUpdates.length + repoUpdates.length + aurUpdates.length
   readonly property bool hasUpdates: totalPending > 0
@@ -47,10 +60,11 @@ Panel {
   property int footerIndex: 0
   property bool cursorActive: false
 
-  readonly property var sectionOrder: ["header", "omarchy", "repo", "aur", "footer"]
+  readonly property var sectionOrder: ["header", "search", "results", "omarchy", "repo", "aur", "footer"]
 
   function sectionVisible(section) {
-    if (section === "header" || section === "footer") return true
+    if (section === "header" || section === "footer" || section === "search") return true
+    if (section === "results") return showResults
     if (section === "omarchy") return showOmarchy
     if (section === "repo") return showRepo
     if (section === "aur") return showAur
@@ -59,6 +73,8 @@ Panel {
 
   function sectionCount(section) {
     if (section === "header") return 1
+    if (section === "search") return 1
+    if (section === "results") return searchResults.length
     if (section === "omarchy") return omarchyUpdates.length
     if (section === "repo") return repoUpdates.length
     if (section === "aur") return aurUpdates.length
@@ -68,6 +84,8 @@ Panel {
 
   function indexFor(section) {
     if (section === "header") return headerIndex
+    if (section === "search") return 0
+    if (section === "results") return resultIndex
     if (section === "omarchy") return omarchyIndex
     if (section === "repo") return repoIndex
     if (section === "aur") return aurIndex
@@ -79,6 +97,7 @@ Panel {
     else if (section === "omarchy") omarchyIndex = i
     else if (section === "repo") repoIndex = i
     else if (section === "aur") aurIndex = i
+    else if (section === "results") resultIndex = i
     else footerIndex = i
   }
 
@@ -97,6 +116,7 @@ Panel {
     omarchyIndex = Math.max(0, Math.min(omarchyIndex, Math.max(0, omarchyUpdates.length - 1)))
     repoIndex = Math.max(0, Math.min(repoIndex, Math.max(0, repoUpdates.length - 1)))
     aurIndex = Math.max(0, Math.min(aurIndex, Math.max(0, aurUpdates.length - 1)))
+    resultIndex = Math.max(0, Math.min(resultIndex, Math.max(0, searchResults.length - 1)))
     headerIndex = 0
     footerIndex = Math.max(0, Math.min(footerIndex, 1))
   }
@@ -133,7 +153,9 @@ Panel {
   }
 
   function activateCursor() {
-    if (focusSection === "footer") {
+    if (focusSection === "search") {
+      searchField.forceActiveFocus()
+    } else if (focusSection === "footer") {
       if (footerIndex === 0) runUpdate()
       else refresh()
     }
@@ -152,6 +174,18 @@ Panel {
     }
   }
 
+  function rowItemAt(column, idx) {
+    var seen = -1
+    for (var i = 0; i < column.children.length; i++) {
+      var child = column.children[i]
+      if (child && child.sectionName !== undefined) {
+        seen++
+        if (seen === idx) return child
+      }
+    }
+    return null
+  }
+
   function scrollCursorIntoView() {
     var column = null
     var idx = -1
@@ -164,9 +198,12 @@ Panel {
     } else if (focusSection === "aur") {
       column = aurRows
       idx = aurIndex
+    } else if (focusSection === "results") {
+      column = resultRows
+      idx = resultIndex
     }
-    if (column && idx >= 0 && idx < column.children.length) {
-      scrollItemIntoView(column.children[idx])
+    if (column && idx >= 0) {
+      scrollItemIntoView(rowItemAt(column, idx))
     }
   }
 
@@ -195,6 +232,7 @@ Panel {
     omarchyUpdates = data.omarchy || []
     repoUpdates = data.repo || []
     aurUpdates = data.aur || []
+    allApps = data.apps || []
     lastScan = Qt.formatDateTime(new Date(), "HH:mm")
     ensureCursor()
   }
@@ -236,7 +274,9 @@ Panel {
       omarchyIndex = 0
       repoIndex = 0
       aurIndex = 0
+      resultIndex = 0
       footerIndex = 0
+      searchQuery = ""
       flick.contentY = 0
       refresh()
     }
@@ -263,6 +303,7 @@ Panel {
         omarchy: root.omarchyUpdates,
         repo: root.repoUpdates,
         aur: root.aurUpdates,
+        apps: root.allApps.length,
         lastScan: root.lastScan
       })
     }
@@ -409,6 +450,88 @@ Panel {
                 }
               }
               onClicked: root.refresh()
+            }
+          }
+
+          // ---------------- search ----------------
+          Column {
+            width: parent.width
+            spacing: Style.space(8)
+
+            TextField {
+              id: searchField
+              width: parent.width
+              foreground: root.foreground
+              placeholderText: root.allApps.length > 0
+                ? "Search " + root.allApps.length + " installed apps…"
+                : "Search installed apps…"
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              text: root.searchQuery
+              onTextChanged: {
+                root.searchQuery = text
+                root.resultIndex = 0
+              }
+              Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Down) {
+                  if (root.showResults) { root.cursorActive = true; root.focusSection = "results"; root.moveCursor(0, 1) }
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_Up && root.focusSection === "results") {
+                  root.moveCursor(0, -1)
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_Escape) {
+                  keyCatcher.forceActiveFocus()
+                  root.cursorActive = false
+                  event.accepted = true
+                }
+              }
+            }
+
+            Text {
+              visible: root.searchQuery.trim() !== "" && !root.showResults
+              width: parent.width
+              text: root.scanning ? "Loading app list…" : "No installed package matches."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Column {
+              id: resultRows
+              width: parent.width
+              spacing: Style.space(2)
+              visible: root.showResults
+
+              Repeater {
+                model: root.searchResults
+                delegate: PkgRow {
+                  required property var modelData
+                  required property int index
+                  width: parent.width
+                  pkg: ({ name: modelData.name, old: "", new: modelData.version })
+                  rowIndex: index
+                  sectionName: "results"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                }
+              }
+            }
+
+            Text {
+              visible: root.searchMatches.length > root.searchResults.length
+              width: parent.width
+              text: "+" + (root.searchMatches.length - root.searchResults.length) + " more — refine the query"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
             }
           }
 
