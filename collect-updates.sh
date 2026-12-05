@@ -1,5 +1,5 @@
 #!/bin/bash
-# Emit JSON of pending updates: omarchy, system (repo), AUR.
+# Emit JSON of pending updates: omarchy, system (repo), AUR, with size stats.
 set -uo pipefail
 
 omarchy=""
@@ -21,7 +21,16 @@ fi
 
 apps="$(pacman -Q --color never 2>/dev/null || true)"
 
-OMARCHY="$omarchy" REPO="$repo" AUR="$aur" APPS="$apps" python3 - <<'PY'
+# Calculate size to download (repo packages only)
+repo_size_mb="0"
+if [ -n "$repo" ]; then
+  if command -v pacman >/dev/null 2>&1; then
+    repo_size_bytes="$(pacman -Sp --print-format '%s' $repo 2>/dev/null | awk '{sum+=$1} END {print sum}' || echo 0)"
+    repo_size_mb="$(echo "scale=1; $repo_size_bytes / 1048576" | bc -l 2>/dev/null | cut -d. -f1 || echo 0)"
+  fi
+fi
+
+OMARCHY="$omarchy" REPO="$repo" AUR="$aur" APPS="$apps" REPO_SIZE_MB="$repo_size_mb" python3 - <<'PY'
 import json
 import os
 
@@ -54,10 +63,21 @@ def parse_apps(text):
             out.append({"name": parts[0], "version": parts[1]})
     return out
 
+omarchy_list = parse_ver(os.environ.get("OMARCHY"), ("is up to date",))
+repo_list = parse_ver(os.environ.get("REPO"))
+aur_list = parse_ver(os.environ.get("AUR"))
+apps_list = parse_apps(os.environ.get("APPS"))
+
+try:
+    repo_size_mb = int(os.environ.get("REPO_SIZE_MB", "0"))
+except ValueError:
+    repo_size_mb = 0
+
 print(json.dumps({
-    "omarchy": parse_ver(os.environ.get("OMARCHY"), ("is up to date",)),
-    "repo": parse_ver(os.environ.get("REPO")),
-    "aur": parse_ver(os.environ.get("AUR")),
-    "apps": parse_apps(os.environ.get("APPS")),
+    "omarchy": omarchy_list,
+    "repo": repo_list,
+    "aur": aur_list,
+    "apps": apps_list,
+    "repoSizeMB": repo_size_mb,
 }))
 PY

@@ -16,12 +16,31 @@ Panel {
   // ------------------------------------------------------------------
   // data
   // ------------------------------------------------------------------
+  property string pluginVersion: "1.4.1"
   property var omarchyUpdates: []
   property var repoUpdates: []
   property var aurUpdates: []
   property var allApps: []
   property bool scanning: false
   property string lastScan: ""
+  property int repoSizeMB: 0
+
+  // selectives
+  property bool updateOmarchy: true
+  property bool updateRepo: true
+  property bool updateAur: true
+
+  // pagination
+  property int pageSize: 15
+  property int omarchyPage: 0
+  property int repoPage: 0
+  property int aurPage: 0
+  readonly property int omarchyPages: Math.ceil(omarchyUpdates.length / pageSize)
+  readonly property int repoPages: Math.ceil(repoUpdates.length / pageSize)
+  readonly property int aurPages: Math.ceil(aurUpdates.length / pageSize)
+  readonly property var omarchyPagedUpdates: omarchyUpdates.slice(omarchyPage * pageSize, (omarchyPage + 1) * pageSize)
+  readonly property var repoPagedUpdates: repoUpdates.slice(repoPage * pageSize, (repoPage + 1) * pageSize)
+  readonly property var aurPagedUpdates: aurUpdates.slice(aurPage * pageSize, (aurPage + 1) * pageSize)
 
   // search state
   property string searchQuery: ""
@@ -40,6 +59,14 @@ Panel {
   readonly property bool showOmarchy: omarchyUpdates.length > 0
   readonly property bool showRepo: repoUpdates.length > 0
   readonly property bool showAur: aurUpdates.length > 0
+
+  readonly property string updateCmd: {
+    var parts = []
+    if (updateOmarchy && showOmarchy) parts.push("omarchy")
+    if (updateRepo && showRepo) parts.push("repo")
+    if (updateAur && showAur) parts.push("aur")
+    return parts.length > 0 ? parts.join("+") : "none"
+  }
 
   readonly property color foreground: bar ? bar.barForeground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -60,10 +87,10 @@ Panel {
   property int footerIndex: 0
   property bool cursorActive: false
 
-  readonly property var sectionOrder: ["header", "search", "results", "omarchy", "repo", "aur", "footer"]
+  readonly property var sectionOrder: ["headerTop", "search", "results", "omarchy", "repo", "aur", "headerBottom"]
 
   function sectionVisible(section) {
-    if (section === "header" || section === "footer" || section === "search") return true
+    if (section === "headerTop" || section === "search" || section === "headerBottom") return true
     if (section === "results") return showResults
     if (section === "omarchy") return showOmarchy
     if (section === "repo") return showRepo
@@ -72,33 +99,28 @@ Panel {
   }
 
   function sectionCount(section) {
-    if (section === "header") return 1
-    if (section === "search") return 1
+    if (section === "headerTop" || section === "search" || section === "headerBottom") return 1
     if (section === "results") return searchResults.length
-    if (section === "omarchy") return omarchyUpdates.length
-    if (section === "repo") return repoUpdates.length
-    if (section === "aur") return aurUpdates.length
-    if (section === "footer") return 2
+    if (section === "omarchy") return omarchyPagedUpdates.length
+    if (section === "repo") return repoPagedUpdates.length
+    if (section === "aur") return aurPagedUpdates.length
     return 0
   }
 
   function indexFor(section) {
-    if (section === "header") return headerIndex
-    if (section === "search") return 0
+    if (section === "headerTop" || section === "search" || section === "headerBottom") return 0
     if (section === "results") return resultIndex
     if (section === "omarchy") return omarchyIndex
     if (section === "repo") return repoIndex
     if (section === "aur") return aurIndex
-    return footerIndex
+    return 0
   }
 
   function setIndexFor(section, i) {
-    if (section === "header") headerIndex = i
-    else if (section === "omarchy") omarchyIndex = i
+    if (section === "omarchy") omarchyIndex = i
     else if (section === "repo") repoIndex = i
     else if (section === "aur") aurIndex = i
     else if (section === "results") resultIndex = i
-    else footerIndex = i
   }
 
   function nextVisibleSection(from, dir) {
@@ -111,14 +133,12 @@ Panel {
   }
 
   function ensureCursor() {
-    if (sectionOrder.indexOf(focusSection) === -1) focusSection = "header"
+    if (sectionOrder.indexOf(focusSection) === -1) focusSection = "headerTop"
     if (!sectionVisible(focusSection)) focusSection = nextVisibleSection(focusSection, 1)
-    omarchyIndex = Math.max(0, Math.min(omarchyIndex, Math.max(0, omarchyUpdates.length - 1)))
-    repoIndex = Math.max(0, Math.min(repoIndex, Math.max(0, repoUpdates.length - 1)))
-    aurIndex = Math.max(0, Math.min(aurIndex, Math.max(0, aurUpdates.length - 1)))
+    omarchyIndex = Math.max(0, Math.min(omarchyIndex, Math.max(0, omarchyPagedUpdates.length - 1)))
+    repoIndex = Math.max(0, Math.min(repoIndex, Math.max(0, repoPagedUpdates.length - 1)))
+    aurIndex = Math.max(0, Math.min(aurIndex, Math.max(0, aurPagedUpdates.length - 1)))
     resultIndex = Math.max(0, Math.min(resultIndex, Math.max(0, searchResults.length - 1)))
-    headerIndex = 0
-    footerIndex = Math.max(0, Math.min(footerIndex, 1))
   }
 
   function moveCursor(dx, dy) {
@@ -146,8 +166,6 @@ Panel {
           setIndexFor(s2, sectionCount(s2) - 1)
         }
       }
-    } else if (dx !== 0 && focusSection === "footer") {
-      footerIndex = (footerIndex + dx + 2) % 2
     }
     scrollCursorIntoView()
   }
@@ -155,9 +173,6 @@ Panel {
   function activateCursor() {
     if (focusSection === "search") {
       searchField.forceActiveFocus()
-    } else if (focusSection === "footer") {
-      if (footerIndex === 0) runUpdate()
-      else refresh()
     }
   }
 
@@ -207,12 +222,6 @@ Panel {
     }
   }
 
-  function setFooterCursor(i) {
-    cursorActive = true
-    focusSection = "footer"
-    footerIndex = i
-  }
-
   // ------------------------------------------------------------------
   // actions
   // ------------------------------------------------------------------
@@ -233,12 +242,40 @@ Panel {
     repoUpdates = data.repo || []
     aurUpdates = data.aur || []
     allApps = data.apps || []
+    repoSizeMB = data.repoSizeMB || 0
     lastScan = Qt.formatDateTime(new Date(), "HH:mm")
+    omarchyPage = 0
+    repoPage = 0
+    aurPage = 0
     ensureCursor()
+    // Show desktop notification
+    notifyUpdates()
+  }
+
+  function notifyUpdates() {
+    if (!hasUpdates) return
+    // Use Process to call notify-send with urgency and icon
+    var title = "Updates Available"
+    var body = totalPending + " update" + (totalPending === 1 ? "" : "s") + " pending"
+    if (repoSizeMB > 0) body += " (" + repoSizeMB + " MB)"
+
+    var proc = new Process()
+    proc.command = ["notify-send", "-u", "critical", "-i", "system-software-update", title, body]
+    proc.running = true
   }
 
   function runUpdate() {
-    if (bar) bar.run("omarchy-launch-floating-terminal-with-presentation omarchy-update")
+    if (bar) {
+      var parts = []
+      if (updateOmarchy && showOmarchy) parts.push("omarchy")
+      if (updateRepo && showRepo) parts.push("repo")
+      if (updateAur && showAur) parts.push("aur")
+      var cmd = "omarchy-launch-floating-terminal-with-presentation omarchy-update"
+      if (parts.length > 0 && parts.length < 3) {
+        cmd += " --only " + parts.join(",")
+      }
+      bar.run(cmd)
+    }
     close()
   }
 
@@ -269,14 +306,15 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       cursorActive = false
-      focusSection = "header"
-      headerIndex = 0
+      focusSection = "headerTop"
       omarchyIndex = 0
       repoIndex = 0
       aurIndex = 0
       resultIndex = 0
-      footerIndex = 0
       searchQuery = ""
+      omarchyPage = 0
+      repoPage = 0
+      aurPage = 0
       flick.contentY = 0
       refresh()
     }
@@ -304,7 +342,9 @@ Panel {
         repo: root.repoUpdates,
         aur: root.aurUpdates,
         apps: root.allApps.length,
-        lastScan: root.lastScan
+        lastScan: root.lastScan,
+        repoSizeMB: root.repoSizeMB,
+        updateCmd: root.updateCmd
       })
     }
   }
@@ -347,9 +387,9 @@ Panel {
       }
     }
     tooltipText: {
-      if (root.scanning) return "Updater — checking…"
-      if (root.hasUpdates) return "🔄 " + root.totalPending + " update" + (root.totalPending === 1 ? "" : "s") + " pending — click 'Update now'"
-      return "Updater — up to date"
+      if (root.scanning) return "Updater v" + root.pluginVersion + " — checking…"
+      if (root.hasUpdates) return "🔄 " + root.totalPending + " update" + (root.totalPending === 1 ? "" : "s") + " pending — click 'Update now' · v" + root.pluginVersion
+      return "Updater v" + root.pluginVersion + " — up to date"
     }
     onPressed: function(b) {
       if (b === Qt.RightButton || b === Qt.MiddleButton) root.refresh()
@@ -404,20 +444,68 @@ Panel {
           width: flick.width
           spacing: Style.space(12)
 
-          // ---------------- hero ----------------
+          // -------- TOP ACTION BUTTONS --------
+          Item {
+            id: headerTop
+            width: parent.width
+            implicitHeight: topFooterRow.implicitHeight
+            RowLayout {
+              id: topFooterRow
+              anchors.left: parent.left
+              anchors.right: parent.right
+              spacing: Style.space(8)
+
+              Button {
+                id: updateButton
+                Layout.fillWidth: true
+                iconText: "\uf021"
+                text: "Update now"
+                fontFamily: root.fontFamily
+                foreground: root.foreground
+                background: root.hasUpdates ? root.urgentSoft : "transparent"
+                bordered: true
+                hasCursor: root.cursorActive && root.focusSection === "headerTop"
+                onHovered: function(on) {
+                  if (on) { root.cursorActive = true; root.focusSection = "headerTop" }
+                }
+                onClicked: root.runUpdate()
+              }
+
+              Button {
+                id: refreshButton
+                Layout.preferredWidth: Style.space(40)
+                iconText: "\uf2f1"
+                iconSpinning: root.scanning
+                fontFamily: root.fontFamily
+                foreground: root.foreground
+                hasCursor: false
+                onClicked: root.refresh()
+              }
+            }
+          }
+
+          PanelSeparator {
+            foreground: root.foreground
+          }
+
+          // -------- HERO --------
           PanelHero {
             id: hero
             title: "Updates"
             meta: root.scanning ? "Checking…" : (root.hasUpdates ? root.totalPending + " pending" : "Up to date")
-            detail: root.hasUpdates
-                    ? root.showRepo + root.showAur + root.showOmarchy === 0
-                      ? ""
-                      : [
-                          root.showOmarchy ? root.omarchyUpdates.length + " omarchy" : "",
-                          root.showRepo ? root.repoUpdates.length + " system" : "",
-                          root.showAur ? root.aurUpdates.length + " aur" : ""
-                        ].filter(function(s) { return s !== "" }).join(" · ")
-                    : (root.lastScan ? "Last checked " + root.lastScan : "First check on open")
+            detail: {
+              if (root.scanning) return "Scanning for updates…"
+              if (!root.hasUpdates) return root.lastScan ? "Last checked " + root.lastScan : "First check on open"
+              var parts = []
+              if (root.showOmarchy) parts.push(root.omarchyUpdates.length + " omarchy")
+              if (root.showRepo) {
+                var repoStr = root.repoUpdates.length + " system"
+                if (root.repoSizeMB > 0) repoStr += " (" + root.repoSizeMB + " MB)"
+                parts.push(repoStr)
+              }
+              if (root.showAur) parts.push(root.aurUpdates.length + " aur")
+              return parts.join(" · ")
+            }
             iconComponent: Component {
               Item {
                 width: Style.space(48)
@@ -441,19 +529,73 @@ Panel {
               id: heroRefresh
               iconText: root.scanning ? "\uf110" : "\uf2f1"
               foreground: root.foreground
-              hasCursor: root.cursorActive && root.focusSection === "header" && root.headerIndex === 0
-              onHovered: function(on) {
-                if (on) {
-                  root.cursorActive = true
-                  root.focusSection = "header"
-                  root.headerIndex = 0
-                }
-              }
+              hasCursor: false
               onClicked: root.refresh()
             }
           }
 
-          // ---------------- search ----------------
+          // -------- SELECTIVE CHECKBOXES --------
+          Column {
+            width: parent.width
+            visible: root.hasUpdates && !root.scanning
+            spacing: Style.space(4)
+            anchors.leftMargin: Style.space(12)
+            anchors.rightMargin: Style.space(12)
+
+            Text {
+              text: "Select what to update:"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Row {
+              spacing: Style.space(12)
+              CheckBox {
+                id: omarchyCheck
+                checked: root.updateOmarchy
+                visible: root.showOmarchy
+                onToggled: root.updateOmarchy = checked
+              }
+              Text {
+                visible: root.showOmarchy
+                text: "Omarchy"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+              }
+
+              CheckBox {
+                id: repoCheck
+                checked: root.updateRepo
+                visible: root.showRepo
+                onToggled: root.updateRepo = checked
+              }
+              Text {
+                visible: root.showRepo
+                text: "System"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+              }
+
+              CheckBox {
+                id: aurCheck
+                checked: root.updateAur
+                visible: root.showAur
+                onToggled: root.updateAur = checked
+              }
+              Text {
+                visible: root.showAur
+                text: "AUR"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+              }
+            }
+          }
+
+          // -------- SEARCH --------
           Column {
             width: parent.width
             spacing: Style.space(8)
@@ -535,7 +677,7 @@ Panel {
             }
           }
 
-          // ---------------- omarchy ----------------
+          // -------- OMARCHY --------
           Column {
             width: parent.width
             visible: root.showOmarchy
@@ -547,10 +689,7 @@ Panel {
               PanelSectionHeader {
                 text: "Omarchy"
               }
-              Item {
-                width: 1
-                height: 1
-              }
+              Item { width: 1; height: 1 }
               CountPill {
                 anchors.verticalCenter: parent.verticalCenter
                 count: root.omarchyUpdates.length
@@ -561,7 +700,7 @@ Panel {
               id: omarchyRows
               width: parent.width
               Repeater {
-                model: root.omarchyUpdates
+                model: root.omarchyPagedUpdates
                 delegate: PkgRow {
                   required property var modelData
                   required property int index
@@ -573,9 +712,34 @@ Panel {
                 }
               }
             }
+            Row {
+              visible: root.omarchyPages > 1
+              width: parent.width
+              spacing: Style.space(4)
+              anchors.leftMargin: Style.space(12)
+              anchors.rightMargin: Style.space(12)
+              Button {
+                text: "< Prev"
+                enabled: root.omarchyPage > 0
+                onClicked: root.omarchyPage--
+                fontFamily: root.fontFamily
+              }
+              Text {
+                text: (root.omarchyPage + 1) + " / " + root.omarchyPages
+                color: root.dim
+                font.pixelSize: Style.font.caption
+                font.family: root.fontFamily
+              }
+              Button {
+                text: "Next >"
+                enabled: root.omarchyPage < root.omarchyPages - 1
+                onClicked: root.omarchyPage++
+                fontFamily: root.fontFamily
+              }
+            }
           }
 
-          // ---------------- repo ----------------
+          // -------- SYSTEM --------
           Column {
             width: parent.width
             visible: root.showRepo
@@ -587,10 +751,7 @@ Panel {
               PanelSectionHeader {
                 text: "System"
               }
-              Item {
-                width: 1
-                height: 1
-              }
+              Item { width: 1; height: 1 }
               CountPill {
                 anchors.verticalCenter: parent.verticalCenter
                 count: root.repoUpdates.length
@@ -601,7 +762,7 @@ Panel {
               id: repoRows
               width: parent.width
               Repeater {
-                model: root.repoUpdates
+                model: root.repoPagedUpdates
                 delegate: PkgRow {
                   required property var modelData
                   required property int index
@@ -613,9 +774,34 @@ Panel {
                 }
               }
             }
+            Row {
+              visible: root.repoPages > 1
+              width: parent.width
+              spacing: Style.space(4)
+              anchors.leftMargin: Style.space(12)
+              anchors.rightMargin: Style.space(12)
+              Button {
+                text: "< Prev"
+                enabled: root.repoPage > 0
+                onClicked: root.repoPage--
+                fontFamily: root.fontFamily
+              }
+              Text {
+                text: (root.repoPage + 1) + " / " + root.repoPages
+                color: root.dim
+                font.pixelSize: Style.font.caption
+                font.family: root.fontFamily
+              }
+              Button {
+                text: "Next >"
+                enabled: root.repoPage < root.repoPages - 1
+                onClicked: root.repoPage++
+                fontFamily: root.fontFamily
+              }
+            }
           }
 
-          // ---------------- aur ----------------
+          // -------- AUR --------
           Column {
             id: aurSection
             width: parent.width
@@ -628,10 +814,7 @@ Panel {
               PanelSectionHeader {
                 text: "AUR"
               }
-              Item {
-                width: 1
-                height: 1
-              }
+              Item { width: 1; height: 1 }
               CountPill {
                 anchors.verticalCenter: parent.verticalCenter
                 count: root.aurUpdates.length
@@ -642,7 +825,7 @@ Panel {
               id: aurRows
               width: parent.width
               Repeater {
-                model: root.aurUpdates
+                model: root.aurPagedUpdates
                 delegate: PkgRow {
                   required property var modelData
                   required property int index
@@ -654,47 +837,29 @@ Panel {
                 }
               }
             }
-          }
-
-          // ---------------- footer ----------------
-          Item {
-            id: footer
-            width: parent.width
-            implicitHeight: footerRow.implicitHeight
-            RowLayout {
-              id: footerRow
-              anchors.left: parent.left
-              anchors.right: parent.right
-              spacing: Style.space(8)
-
+            Row {
+              visible: root.aurPages > 1
+              width: parent.width
+              spacing: Style.space(4)
+              anchors.leftMargin: Style.space(12)
+              anchors.rightMargin: Style.space(12)
               Button {
-                id: updateButton
-                Layout.fillWidth: true
-                iconText: "\uf021"
-                text: "Update now"
+                text: "< Prev"
+                enabled: root.aurPage > 0
+                onClicked: root.aurPage--
                 fontFamily: root.fontFamily
-                foreground: root.foreground
-                background: root.hasUpdates ? root.urgentSoft : "transparent"
-                bordered: true
-                hasCursor: root.cursorActive && root.focusSection === "footer" && root.footerIndex === 0
-                onHovered: function(on) {
-                  if (on) root.setFooterCursor(0)
-                }
-                onClicked: root.runUpdate()
               }
-
+              Text {
+                text: (root.aurPage + 1) + " / " + root.aurPages
+                color: root.dim
+                font.pixelSize: Style.font.caption
+                font.family: root.fontFamily
+              }
               Button {
-                id: refreshButton
-                Layout.preferredWidth: Style.space(40)
-                iconText: "\uf2f1"
-                iconSpinning: root.scanning
+                text: "Next >"
+                enabled: root.aurPage < root.aurPages - 1
+                onClicked: root.aurPage++
                 fontFamily: root.fontFamily
-                foreground: root.foreground
-                hasCursor: root.cursorActive && root.focusSection === "footer" && root.footerIndex === 1
-                onHovered: function(on) {
-                  if (on) root.setFooterCursor(1)
-                }
-                onClicked: root.refresh()
               }
             }
           }

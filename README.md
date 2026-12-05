@@ -22,15 +22,22 @@ runs the full Omarchy update flow only after you confirm.
   - **Omarchy** (`omarchy-update-available`)
   - **System** (`checkupdates`, falls back to `pacman -Qu`)
   - **AUR** (`yay -Qua`, only when foreign packages are installed)
+- **Selective updates**: checkboxes to choose which category to update
+  (Omarchy, System, AUR). Runs only the selected ones.
+- **Download size estimates** in MB for System updates (shown in the hero detail).
+- **Desktop notifications** (critical urgency) when updates are found.
 - **Update now** button that launches
   `omarchy-launch-floating-terminal-with-presentation omarchy-update`, so you
   still get the confirmation step before anything is applied.
 - **Search field** to look up any installed app (from `pacman -Q`) by name,
   with live filtering, keyboard navigation of the results, and version
   display.
+- **Paginated lists** (15 items per page) for Omarchy, System, and AUR sections
+  to handle large update lists smoothly.
 - Full keyboard navigation (mouse or keyboard cursor), refresh button, and
   IPC control.
 - Automatic background refresh (configurable interval, 15 minutes by default).
+- Shows last refresh time and update count breakdown in the hero.
 
 ## Requirements
 
@@ -78,12 +85,17 @@ Omarchy's user plugin folder.
 
 - Left-click the bar icon: open/close the update panel.
 - Right-click (or middle-click): force a refresh.
-- **Update now**: runs the real update flow; Omarchy's confirmation dialog
-  still runs first.
+- **Selective updates**: toggle checkboxes to choose which sources to update
+  (Omarchy, System, AUR). Only checked sources will be updated when you click
+  "Update now".
+- **Update now**: runs the update flow for selected categories; Omarchy's
+  confirmation dialog still runs first.
 - **Search installed apps**: click the search field (or press `Enter` on it
   with the keyboard cursor) and type a name. Results filter live, show the
   installed version, and can be navigated with `Down`/`Up`. `Esc` leaves the
   field and returns to panel navigation.
+- **Notifications**: when new updates are found, a desktop notification appears
+  with the count and total download size (if available).
 - Keyboard: arrows to navigate, `Enter` to activate, `Esc` to close,
   `r` to refresh, `u` to update.
 
@@ -140,15 +152,18 @@ If you want the widget gone from the bar too, remove its entry from the
 ## How it works
 
 `collect-updates.sh` runs the three update checks plus `pacman -Q` for the
-installed-app list, converts each output into a structured JSON document
-(parsing `name oldver -> newver` lines into `{ name, old, new }` objects and
-`name version` lines into `{ name, version }` objects), and prints it to
-stdout. `Updater.qml` runs the script through a `Process` + `StdioCollector`,
-parses the JSON, and drives the badge, the panel sections, the search filter,
-and the cursor model from it. "Omarchy is up to date" lines are filtered out
-so the widget only reports real pending updates. Search results are computed
-client-side (case-insensitive substring match on the package name, first 50
-matches shown) so typing is instant.
+installed-app list and `pacman -Sp --print-format '%s'` to calculate download
+sizes for System updates. It converts each output into a structured JSON
+document (parsing `name oldver -> newver` lines into `{ name, old, new }` objects,
+`name version` lines into `{ name, version }` objects, and summing package sizes
+into `repoSizeMB`), and prints it to stdout. `Updater.qml` runs the script
+through a `Process` + `StdioCollector`, parses the JSON, and drives the badge,
+the panel sections, the search filter, the selective checkboxes, the size
+display, desktop notifications, and the cursor model from it. "Omarchy is up to
+date" lines are filtered out so the widget only reports real pending updates.
+Search results are computed client-side (case-insensitive substring match on the
+package name, first 50 matches shown) so typing is instant. Lists are paginated
+at 15 items per page to keep the panel scrollable and responsive.
 
 ## Troubleshooting
 
