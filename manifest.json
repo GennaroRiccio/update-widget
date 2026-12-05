@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "gennaro.updater",
   "name": "System Updater",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "author": "Gennaro Riccio",
   "license": "MIT",
   "description": "Review and run pending Omarchy, system, and AUR updates with selective installation; download size estimates; desktop notifications; search installed apps.",
