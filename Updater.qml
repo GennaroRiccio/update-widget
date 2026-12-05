@@ -16,7 +16,7 @@ Panel {
   // ------------------------------------------------------------------
   // data
   // ------------------------------------------------------------------
-  property string pluginVersion: "1.4.1"  // fallback default
+  property string pluginVersion: "1.4.2"  // fallback default
 
   // Read version from manifest.json at startup (runtime dynamic resolve)
   // The manifest lives alongside this QML in the plugin directory
@@ -35,7 +35,7 @@ Panel {
         // keep fallback
       }
     }
-    return "1.4.1"
+    return "1.4.2"
   }
 
   Timer {
