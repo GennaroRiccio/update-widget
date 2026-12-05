@@ -16,7 +16,38 @@ Panel {
   // ------------------------------------------------------------------
   // data
   // ------------------------------------------------------------------
-  property string pluginVersion: "1.4.1"
+  property string pluginVersion: "1.4.1"  // fallback default
+
+  // Read version from manifest.json at startup (runtime dynamic resolve)
+  // The manifest lives alongside this QML in the plugin directory
+  function loadPluginVersion() {
+    var manifestUrl = Qt.resolvedUrl("manifest.json");
+    var manifestPath = manifestUrl.toString().replace("file://", "");
+    // Use XMLHttpRequest to read the manifest file
+    var req = new XMLHttpRequest()
+    req.open("GET", "file://" + manifestPath, false)  // synchronous
+    req.send()
+    if (req.status >= 200 && req.status < 300) {
+      try {
+        var m = JSON.parse(req.responseText)
+        if (m && m.version) return m.version
+      } catch (e) {
+        // keep fallback
+      }
+    }
+    return "1.4.1"
+  }
+
+  Timer {
+    interval: 1  // fire once immediately
+    running: true
+    repeat: false
+    triggeredOnStart: true
+    onTriggered: {
+      pluginVersion = loadPluginVersion()
+      this.stop()
+    }
+  }
   property var omarchyUpdates: []
   property var repoUpdates: []
   property var aurUpdates: []
