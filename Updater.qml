@@ -16,37 +16,24 @@ Panel {
   // ------------------------------------------------------------------
   // data
   // ------------------------------------------------------------------
-  property string pluginVersion: "1.4.2"  // fallback default
+  property string pluginVersion: "1.4.3"  // fallback default
 
-  // Read version from manifest.json at startup (runtime dynamic resolve)
-  // The manifest lives alongside this QML in the plugin directory
-  function loadPluginVersion() {
-    var manifestUrl = Qt.resolvedUrl("manifest.json");
-    var manifestPath = manifestUrl.toString().replace("file://", "");
-    // Use XMLHttpRequest to read the manifest file
-    var req = new XMLHttpRequest()
-    req.open("GET", "file://" + manifestPath, false)  // synchronous
-    req.send()
-    if (req.status >= 200 && req.status < 300) {
-      try {
-        var m = JSON.parse(req.responseText)
-        if (m && m.version) return m.version
-      } catch (e) {
-        // keep fallback
+  readonly property string manifestPath: decodeURIComponent(Qt.resolvedUrl("manifest.json").toString().replace("file://", ""))
+
+  Process {
+    id: versionProc
+    command: ["cat", root.manifestPath]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var manifest = JSON.parse(text || "{}")
+          if (manifest.version) root.pluginVersion = manifest.version
+        } catch (e) {
+          console.warn("updater: invalid manifest:", e)
+        }
       }
     }
-    return "1.4.2"
-  }
-
-  Timer {
-    interval: 1  // fire once immediately
-    running: true
-    repeat: false
-    triggeredOnStart: true
-    onTriggered: {
-      pluginVersion = loadPluginVersion()
-      this.stop()
-    }
+    Component.onCompleted: running = true
   }
   property var omarchyUpdates: []
   property var repoUpdates: []
@@ -99,11 +86,12 @@ Panel {
     return parts.length > 0 ? parts.join("+") : "none"
   }
 
-  readonly property color foreground: bar ? bar.barForeground : Color.foreground
-  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
-  readonly property color dim: Qt.darker(foreground, 1.6)
-  readonly property color urgentSoft: Util.alpha(urgent, 0.14)
+  readonly property color foreground: bar && bar.foreground ? bar.foreground : (Color.foreground || "#eeeeee")
+  readonly property color panelForeground: Color.foreground || "#eeeeee"
+  readonly property string fontFamily: bar && bar.fontFamily ? bar.fontFamily : (Style.font.family || "sans-serif")
+  readonly property color urgent: bar && bar.urgent ? bar.urgent : (Color.urgent || "#ff6666")
+  readonly property color dim: Color.muted || Util.alpha(panelForeground, 0.62)
+  readonly property color urgentSoft: Util.alpha(urgent, 0.18)
 
   readonly property string scriptPath: decodeURIComponent(Qt.resolvedUrl("collect-updates.sh").toString().replace("file://", ""))
 
@@ -403,13 +391,13 @@ Panel {
           height: width
           radius: width / 2
           color: root.urgent
-          borderSpec: Border.flat(Color.popups.background, 1)
+          borderSpec: Border.flat(Color.background, 1)
           anchors.right: parent.right
           anchors.bottom: parent.bottom
           Text {
             anchors.centerIn: parent
             text: root.totalPending > 99 ? "99+" : String(root.totalPending)
-            color: Color.background
+            color: Color.background || "#111111"
             font.family: root.fontFamily
             font.pixelSize: Math.max(6, parent.height * 0.6)
             font.bold: true
@@ -492,7 +480,7 @@ Panel {
                 iconText: "\uf021"
                 text: "Update now"
                 fontFamily: root.fontFamily
-                foreground: root.foreground
+                foreground: root.panelForeground
                 background: root.hasUpdates ? root.urgentSoft : "transparent"
                 bordered: true
                 hasCursor: root.cursorActive && root.focusSection === "headerTop"
@@ -508,7 +496,7 @@ Panel {
                 iconText: "\uf2f1"
                 iconSpinning: root.scanning
                 fontFamily: root.fontFamily
-                foreground: root.foreground
+                foreground: root.panelForeground
                 hasCursor: false
                 onClicked: root.refresh()
               }
@@ -516,7 +504,7 @@ Panel {
           }
 
           PanelSeparator {
-            foreground: root.foreground
+            foreground: root.panelForeground
           }
 
           // -------- HERO --------
@@ -544,7 +532,7 @@ Panel {
                 BorderSurface {
                   anchors.fill: parent
                   color: root.hasUpdates ? root.urgentSoft : "transparent"
-                  borderSpec: Border.flat(root.hasUpdates ? root.urgent : Util.alpha(root.foreground, 0.35), 1)
+                  borderSpec: Border.flat(root.hasUpdates ? root.urgent : Util.alpha(root.panelForeground, 0.35), 1)
                   radius: Style.cornerRadius
                   Text {
                     anchors.centerIn: parent
@@ -559,7 +547,7 @@ Panel {
             trailingControl: PanelActionButton {
               id: heroRefresh
               iconText: root.scanning ? "\uf110" : "\uf2f1"
-              foreground: root.foreground
+              foreground: root.panelForeground
               hasCursor: false
               onClicked: root.refresh()
             }
@@ -591,7 +579,7 @@ Panel {
               Text {
                 visible: root.showOmarchy
                 text: "Omarchy"
-                color: root.foreground
+                color: root.panelForeground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
               }
@@ -605,7 +593,7 @@ Panel {
               Text {
                 visible: root.showRepo
                 text: "System"
-                color: root.foreground
+                color: root.panelForeground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
               }
@@ -619,7 +607,7 @@ Panel {
               Text {
                 visible: root.showAur
                 text: "AUR"
-                color: root.foreground
+                color: root.panelForeground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
               }
@@ -634,7 +622,7 @@ Panel {
             TextField {
               id: searchField
               width: parent.width
-              foreground: root.foreground
+              foreground: root.panelForeground
               placeholderText: root.allApps.length > 0
                 ? "Search " + root.allApps.length + " installed apps…"
                 : "Search installed apps…"
@@ -692,7 +680,7 @@ Panel {
                   pkg: ({ name: modelData.name, old: "", new: modelData.version })
                   rowIndex: index
                   sectionName: "results"
-                  foreground: root.foreground
+                  foreground: root.panelForeground
                   fontFamily: root.fontFamily
                 }
               }
@@ -713,7 +701,7 @@ Panel {
             width: parent.width
             visible: root.showOmarchy
             PanelSeparator {
-              foreground: root.foreground
+              foreground: root.panelForeground
             }
             Row {
               width: parent.width
@@ -724,7 +712,7 @@ Panel {
               CountPill {
                 anchors.verticalCenter: parent.verticalCenter
                 count: root.omarchyUpdates.length
-                foreground: root.foreground
+                foreground: root.panelForeground
               }
             }
             Column {
@@ -738,7 +726,7 @@ Panel {
                   pkg: modelData
                   rowIndex: index
                   sectionName: "omarchy"
-                  foreground: root.foreground
+                  foreground: root.panelForeground
                   fontFamily: root.fontFamily
                 }
               }
@@ -775,7 +763,7 @@ Panel {
             width: parent.width
             visible: root.showRepo
             PanelSeparator {
-              foreground: root.foreground
+              foreground: root.panelForeground
             }
             Row {
               width: parent.width
@@ -786,7 +774,7 @@ Panel {
               CountPill {
                 anchors.verticalCenter: parent.verticalCenter
                 count: root.repoUpdates.length
-                foreground: root.foreground
+                foreground: root.panelForeground
               }
             }
             Column {
@@ -800,7 +788,7 @@ Panel {
                   pkg: modelData
                   rowIndex: index
                   sectionName: "repo"
-                  foreground: root.foreground
+                  foreground: root.panelForeground
                   fontFamily: root.fontFamily
                 }
               }
@@ -838,7 +826,7 @@ Panel {
             width: parent.width
             visible: root.showAur
             PanelSeparator {
-              foreground: root.foreground
+              foreground: root.panelForeground
             }
             Row {
               width: parent.width
@@ -849,7 +837,7 @@ Panel {
               CountPill {
                 anchors.verticalCenter: parent.verticalCenter
                 count: root.aurUpdates.length
-                foreground: root.foreground
+                foreground: root.panelForeground
               }
             }
             Column {
@@ -863,7 +851,7 @@ Panel {
                   pkg: modelData
                   rowIndex: index
                   sectionName: "aur"
-                  foreground: root.foreground
+                  foreground: root.panelForeground
                   fontFamily: root.fontFamily
                 }
               }
@@ -954,7 +942,7 @@ Panel {
       Text {
         id: nameText
         text: row.pkgName
-        color: row.foreground
+        color: root.panelForeground
         font.family: row.fontFamily
         font.pixelSize: Style.font.body
         elide: Text.ElideRight
@@ -980,7 +968,7 @@ Panel {
         Text {
           visible: row.pkgNew !== ""
           text: row.pkgNew
-          color: row.foreground
+          color: root.panelForeground
           font.family: row.fontFamily
           font.pixelSize: Style.font.bodySmall
           font.bold: true
@@ -991,7 +979,7 @@ Panel {
 
   component CountPill: BorderSurface {
     required property int count
-    property color foreground: root.foreground
+    property color foreground: root.panelForeground
     implicitWidth: text.implicitWidth + Style.space(10)
     implicitHeight: text.implicitHeight + Style.space(3)
     color: "transparent"

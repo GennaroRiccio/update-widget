@@ -38,6 +38,12 @@ runs the full Omarchy update flow only after you confirm.
   IPC control.
 - Automatic background refresh (configurable interval, 15 minutes by default).
 - Shows last refresh time and update count breakdown in the hero.
+- Adopts Omarchy's active foreground, muted, urgent, background, and font values
+  for bar and panel text. The widget also provides explicit contrast fallbacks,
+  so its text remains legible when a theme preview or custom palette omits one
+  of those values.
+- Reads the installed version from `manifest.json` and displays it in the
+  bar tooltip.
 
 ## Requirements
 
@@ -45,6 +51,8 @@ runs the full Omarchy update flow only after you confirm.
 - `python3` (used by the collector script to build the JSON payload)
 - `checkupdates` (from `pacman-contrib`) or `pacman`
 - `yay` (for AUR updates)
+- Omarchy shell theme values (`foreground`, `muted`, `urgent`, `background`, and
+  font family); safe contrast fallbacks are built into the widget
 
 ## Installation
 
@@ -165,6 +173,13 @@ Search results are computed client-side (case-insensitive substring match on the
 package name, first 50 matches shown) so typing is instant. Lists are paginated
 at 15 items per page to keep the panel scrollable and responsive.
 
+The widget follows the active Omarchy theme instead of guessing light/dark mode
+from Qt: bar text uses the bar foreground, urgent and font values; panel text
+uses Omarchy's global foreground and muted colors. Explicit foreground,
+background, urgent, font, and contrast fallbacks keep text visible in themes or
+previews that do not expose every token. The tooltip version is loaded
+asynchronously from the adjacent `manifest.json`, not hardcoded in the panel.
+
 ## Troubleshooting
 
 - The panel shows **up to date** even right after an install: the system is
@@ -175,3 +190,6 @@ at 15 items per page to keep the panel scrollable and responsive.
 - The bar icon does not appear after enabling: run
   `omarchy plugin list` to confirm the plugin is `enabled`, then restart the
   shell.
+- Text is hard to read after switching theme: restart the shell with
+  `omarchy-restart-shell` so Omarchy rebuilds the bar and panel color values;
+  the widget's built-in fallbacks remain active for missing theme tokens.
